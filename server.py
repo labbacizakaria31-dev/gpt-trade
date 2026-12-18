@@ -37,7 +37,7 @@ def json_error(message, status=400):
 
 
 def fetch_json(url, headers=None, timeout=18):
-    req = Request(url, headers=headers or {'User-Agent': 'GPT-Trade-Educational/1.0'})
+    req = Request(url, headers=headers or {'User-Agent': 'GPT-Trade-Pro/1.0'})
     try:
         with urlopen(req, timeout=timeout) as response:
             import json
@@ -188,7 +188,7 @@ def market_data():
             pair = symbol.split(':', 1)[-1].upper()
             if not re.fullmatch(r'[A-Z0-9]{5,25}', pair):
                 return json_error('رمز العملات الرقمية غير صالح.')
-            params = urlencode({'symbol': pair, 'interval': interval, 'limit': 180})
+            params = urlencode({'symbol': pair, 'interval': interval, 'limit': 260})
             rows = fetch_json('https://api.binance.com/api/v3/klines?' + params)
             closes = [float(row[4]) for row in rows if row[4] is not None]
             source = 'Binance Spot'
@@ -201,7 +201,7 @@ def market_data():
             query = {
                 'symbol': provider_symbol,
                 'interval': INTERVALS[interval],
-                'outputsize': 180,
+                'outputsize': 260,
                 'apikey': key,
                 'format': 'JSON'
             }
