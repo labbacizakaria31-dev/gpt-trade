@@ -1,3 +1,4 @@
+[README.md](https://github.com/user-attachments/files/36566657/README.md)
 # GPT TRADE PRO
 
 لوحة ويب لتحليل اتجاهات الأسواق ومتابعة الأسعار، تعمل على الهاتف والحاسوب.
