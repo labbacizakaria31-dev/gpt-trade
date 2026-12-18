@@ -2,6 +2,7 @@ import os
 import base64
 import logging
 import re
+import json
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -262,20 +263,43 @@ def analyze_image():
             model=os.getenv('OPENAI_VISION_MODEL', 'gpt-4.1-mini'),
             input=[{'role': 'user', 'content': [
                 {'type': 'input_text', 'text': (
-                    'حلل صورة الرسم البياني لأغراض تعليمية فقط وبالعربية. '
+                    'أنت محلل بصري للرسم البياني داخل محاكي تعليمي، وليس مستشاراً مالياً. '
                     f'السوق: {market}، الأصل: {asset}، الإطار: {timeframe}. '
-                    'صف فقط ما يمكن رؤيته بوضوح: نوع الرسم، الاتجاه المرئي، '
-                    'الشموع أو المؤشرات المقروءة، ومستويات الدعم والمقاومة فقط إذا كانت واضحة. '
-                    'اذكر العناصر غير المقروءة وحدود الثقة. لا تعطِ توصية استثمارية أو أمراً '
-                    'بالشراء أو البيع، ولا تتنبأ بنتيجة صفقة ولا تخترع أرقاماً غير ظاهرة.'
+                    'افحص الرسم الظاهر فقط. أعد JSON صالحاً فقط بالمفاتيح التالية: '
+                    'direction (UP أو DOWN أو WAIT)، confidence (عدد صحيح 0 إلى 100)، '
+                    'trend (وصف عربي قصير)، last_candle (وصف عربي أو غير واضح)، '
+                    'pattern (نمط مرئي أو غير واضح)، quality (HIGH أو MEDIUM أو LOW)، '
+                    'reason (سبب مختصر بالعربية)، limitations (حدود القراءة بالعربية). '
+                    'اختر WAIT وثقة لا تتجاوز 35 إذا كانت الصورة ضبابية أو الرسم غير مقروء. '
+                    'لا تخترع أسعاراً أو مؤشرات أو أرقاماً غير ظاهرة. هذا تصنيف بصري احتمالي '
+                    'للتجربة فقط، وليس إشارة لتنفيذ صفقة أو ضماناً لاتجاه السعر.'
                 )},
                 {'type': 'input_image', 'image_url': f'data:{mime};base64,{b64}'}
             ]}]
         )
-        return jsonify(analysis=response.output_text or 'لم يرجع نموذج التحليل نصاً.')
-    except Exception:
+        output = response.output_text or ''
+        cleaned = output.strip()
+        if cleaned.startswith('```'):
+            cleaned = cleaned.split('\n', 1)[-1]
+            if cleaned.rstrip().endswith('```'):
+                cleaned = cleaned.rstrip()[:-3].strip()
+        try:
+            result = json.loads(cleaned)
+            if result.get('direction') not in ('UP', 'DOWN', 'WAIT'):
+                result['direction'] = 'WAIT'
+            result['confidence'] = max(0, min(100, int(result.get('confidence', 0))))
+            return jsonify(analysis=result)
+        except (ValueError, TypeError):
+            return jsonify(analysis={
+                'direction': 'WAIT', 'confidence': 0, 'trend': 'تعذر استخراج تصنيف منظم',
+                'last_candle': 'غير محدد', 'pattern': 'غير محدد', 'quality': 'LOW',
+                'reason': output[:1800] or 'لم يرجع نموذج التحليل نتيجة.',
+                'limitations': 'لم تكن استجابة النموذج بتنسيق قابل للقراءة؛ أعد المحاولة بصورة أوضح.'
+            })
+    except Exception as exc:
         logging.exception('Image analysis request failed')
-        return json_error('تعذر إتمام تحليل الصورة. تحقق من مفتاح API والإنترنت وحالة الخدمة، ثم راجع سجل الخادم.', 502)
+        # Keep provider details in server logs; never expose secrets to the browser.
+        return json_error('فشل طلب تحليل الصورة من OpenAI. راجع Render > Logs للتفاصيل، وتأكد من صلاحية المفتاح والرصيد واسم النموذج.', 502)
 
 
 if __name__ == '__main__':
