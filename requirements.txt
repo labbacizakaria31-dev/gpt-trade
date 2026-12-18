@@ -1,1 +1,4 @@
-Flask>=3.0,<4.0\nopenai>=1.30,<3.0\npython-dotenv>=1.0,<2.0\ngunicorn>=21.2,<24.0\n
+Flask>=3.0,<4.0
+openai>=1.30,<3.0
+python-dotenv>=1.0,<2.0
+gunicorn>=21.2,<24.0
