@@ -48,22 +48,71 @@ def fetch_json(url, headers=None, timeout=18):
         raise RuntimeError('تعذر الاتصال بمزود البيانات. تحقق من الإنترنت.') from exc
 
 
-def twelvedata_symbol(market, tv_symbol):
+
+def twelvedata_symbol(market, raw_symbol):
+    """Convert a selected provider symbol to Twelve Data's symbol syntax."""
+    raw = (raw_symbol or '').strip().upper()
+    if ':' in raw:
+        exchange, raw = raw.split(':', 1)
+    else:
+        exchange = ''
     if market == 'Forex':
-        raw = tv_symbol.split(':', 1)[-1]
-        if not re.fullmatch(r'[A-Z]{6}', raw):
-            raise ValueError('رمز الفوركس غير معروف لهذا المزود.')
-        return raw[:3] + '/' + raw[3:]
+        compact = raw.replace('/', '')
+        if not re.fullmatch(r'[A-Z]{6}', compact):
+            raise ValueError('رمز زوج الفوركس يجب أن يتكون من عملتين مثل EUR/USD.')
+        return compact[:3] + '/' + compact[3:], ''
     if market == 'Stocks':
-        raw = tv_symbol.split(':', 1)[-1]
-        if not re.fullmatch(r'[A-Z0-9.\-]{1,20}', raw):
+        if not re.fullmatch(r'[A-Z0-9.\-]{1,30}', raw):
             raise ValueError('رمز السهم غير صالح.')
-        return raw
+        return raw, exchange
     if market == 'Commodities':
-        if tv_symbol in COMMODITY_SYMBOLS:
-            return COMMODITY_SYMBOLS[tv_symbol]
-        raise ValueError('هذا الأصل السلعي ليس له ربط بيانات في إعدادات النسخة الحالية.')
+        known = COMMODITY_SYMBOLS.get(raw_symbol, COMMODITY_SYMBOLS.get(raw))
+        if known:
+            return known, ''
+        if not re.fullmatch(r'[A-Z0-9./_\-]{1,35}', raw):
+            raise ValueError('رمز السلعة غير صالح.')
+        return raw, exchange
     raise ValueError('السوق غير مدعوم.')
+
+
+def search_twelvedata_symbols(market, query, key):
+    params = urlencode({'symbol': query, 'apikey': key, 'outputsize': 30})
+    data = fetch_json('https://api.twelvedata.com/symbol_search?' + params)
+    if data.get('status') == 'error':
+        raise RuntimeError(str(data.get('message', 'تعذر البحث عن الأصول.'))[:250])
+    results = []
+    market_terms = {
+        'Forex': ('forex', 'currency'),
+        'Stocks': ('common stock', 'stock', 'etf', 'depositary receipt'),
+        'Commodities': ('commodity', 'physical currency', 'energy', 'metal', 'future')
+    }.get(market, ())
+    for item in data.get('data', []):
+        symbol = str(item.get('symbol') or '').strip()
+        name = str(item.get('instrument_name') or symbol).strip()
+        exchange = str(item.get('exchange') or '').strip()
+        kind = str(item.get('instrument_type') or '').lower()
+        if not symbol:
+            continue
+        # Keep category filtering conservative: providers label some instruments inconsistently.
+        if market == 'Forex' and '/' not in symbol and not re.fullmatch(r'[A-Z]{6}', symbol):
+            continue
+        if market in ('Stocks', 'Commodities') and kind and not any(term in kind for term in market_terms):
+            continue
+        provider_symbol = symbol
+        if market == 'Stocks' and exchange:
+            tv_symbol = exchange.upper() + ':' + symbol
+        elif market == 'Forex':
+            tv_symbol = 'FX:' + symbol.replace('/', '')
+        else:
+            tv_symbol = (exchange.upper() + ':' if exchange else '') + symbol
+        results.append({
+            'name': name[:100],
+            'provider_symbol': provider_symbol,
+            'tv_symbol': tv_symbol,
+            'exchange': exchange[:60],
+            'type': str(item.get('instrument_type') or '')[:60]
+        })
+    return results[:30]
 
 
 @app.get('/')
@@ -81,6 +130,47 @@ def health():
     )
 
 
+
+@app.get('/api/symbol-search')
+def symbol_search():
+    market = request.args.get('market', '')
+    query = request.args.get('query', '').strip()
+    if market not in ('Crypto', 'Forex', 'Stocks', 'Commodities'):
+        return json_error('اختر سوقاً صحيحاً.')
+    if len(query) < 1 or len(query) > 50:
+        return json_error('اكتب اسم الأصل أو رمزه للبحث.')
+    try:
+        if market == 'Crypto':
+            info = fetch_json('https://api.binance.com/api/v3/exchangeInfo')
+            q = query.upper().replace('/', '')
+            found = []
+            for item in info.get('symbols', []):
+                if item.get('status') != 'TRADING' or item.get('quoteAsset') not in ('USDT', 'USDC', 'BTC', 'ETH'):
+                    continue
+                sym = item.get('symbol', '')
+                base_asset = item.get('baseAsset', '')
+                if q not in sym and q not in base_asset:
+                    continue
+                found.append({
+                    'name': f"{base_asset}/{item.get('quoteAsset')}",
+                    'provider_symbol': sym,
+                    'tv_symbol': 'BINANCE:' + sym,
+                    'exchange': 'Binance',
+                    'type': 'Spot'
+                })
+                if len(found) >= 30:
+                    break
+            return jsonify(results=found, source='Binance')
+        key = os.getenv('TWELVEDATA_API_KEY')
+        if not key:
+            return json_error('البحث عن هذا السوق يحتاج TWELVEDATA_API_KEY في إعدادات Render.', 503)
+        return jsonify(results=search_twelvedata_symbols(market, query, key), source='Twelve Data')
+    except Exception as exc:
+        logging.exception('Symbol search failed')
+        return json_error(str(exc) or 'تعذر البحث عن الأصول.', 502)
+
+
+
 @app.get('/api/market-data')
 def market_data():
     market = request.args.get('market', '')
@@ -94,19 +184,19 @@ def market_data():
         return json_error('الإطار الزمني غير مدعوم.')
     try:
         if market == 'Crypto':
-            # Binance spot symbols are accepted only in their explicit BASEQUOTE form.
-            pair = symbol.split(':', 1)[-1]
-            if not re.fullmatch(r'[A-Z0-9]{5,20}', pair):
+            pair = symbol.split(':', 1)[-1].upper()
+            if not re.fullmatch(r'[A-Z0-9]{5,25}', pair):
                 return json_error('رمز العملات الرقمية غير صالح.')
             params = urlencode({'symbol': pair, 'interval': interval, 'limit': 180})
             rows = fetch_json('https://api.binance.com/api/v3/klines?' + params)
             closes = [float(row[4]) for row in rows if row[4] is not None]
             source = 'Binance Spot'
+            latest_time = rows[-1][6] if rows else None
         else:
             key = os.getenv('TWELVEDATA_API_KEY')
             if not key:
-                return json_error('تحليل هذا السوق يحتاج مفتاح TWELVEDATA_API_KEY مضبوطاً على الخادم. راجع ملف .env.example وREADME.', 503)
-            provider_symbol = twelvedata_symbol(market, symbol)
+                return json_error('لتحليل الفوركس والأسهم والسلع أضف TWELVEDATA_API_KEY في Render > Environment. لا يحتاج ذلك إلى OpenAI API.', 503)
+            provider_symbol, exchange = twelvedata_symbol(market, symbol)
             query = {
                 'symbol': provider_symbol,
                 'interval': INTERVALS[interval],
@@ -114,18 +204,26 @@ def market_data():
                 'apikey': key,
                 'format': 'JSON'
             }
-            if market == 'Stocks' and ':' in symbol:
-                query['exchange'] = symbol.split(':', 1)[0]
-            params = urlencode(query)
-            data = fetch_json('https://api.twelvedata.com/time_series?' + params)
+            if exchange:
+                query['exchange'] = exchange
+            data = fetch_json('https://api.twelvedata.com/time_series?' + urlencode(query))
             if data.get('status') == 'error' or 'values' not in data:
                 message = data.get('message', 'لم يرجع مزود البيانات أسعاراً لهذا الرمز.')
                 raise RuntimeError(str(message)[:300])
-            closes = [float(row['close']) for row in reversed(data['values']) if row.get('close') not in (None, '')]
+            values = list(reversed(data['values']))
+            closes = [float(row['close']) for row in values if row.get('close') not in (None, '')]
             source = 'Twelve Data'
+            latest_time = values[-1].get('datetime') if values else None
         if len(closes) < 30:
             return json_error('البيانات المتاحة غير كافية لحساب المؤشرات لهذا الأصل والإطار الزمني.', 502)
-        return jsonify(closes=closes, source=source, symbol=symbol, interval=interval)
+        return jsonify(
+            closes=closes,
+            latest=float(closes[-1]),
+            source=source,
+            symbol=symbol,
+            interval=interval,
+            latest_time=latest_time
+        )
     except ValueError as exc:
         return json_error(str(exc), 400)
     except Exception as exc:
