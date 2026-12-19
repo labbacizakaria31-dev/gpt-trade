@@ -1,240 +1,71 @@
 import os
 import base64
 import logging
-import re
-import json
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 from flask import Flask, request, jsonify, send_from_directory
-from openai import OpenAI
 from dotenv import load_dotenv
 
 load_dotenv()
-
 logging.basicConfig(level=logging.INFO)
-
 app = Flask(__name__, static_folder='.')
 app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024
 
 TWELVE_DATA_URL = 'https://api.twelvedata.com'
-INTERVALS = {
-    '1m': '1min',
-    '5m': '5min',
-    '15m': '15min',
-    '1h': '1h',
-    '4h': '4h',
-    '1d': '1day'
-}
-
-COMMODITY_SYMBOLS = {
-    'OANDA:XAUUSD': 'XAU/USD',
-    'OANDA:XAGUSD': 'XAG/USD',
-    'OANDA:XPTUSD': 'XPT/USD',
-    'OANDA:XPDUSD': 'XPD/USD',
-    'TVC:USOIL': 'WTI',
-    'TVC:UKOIL': 'BRENT',
-    'NYMEX:NG1!': 'NATURALGAS',
-    'COMEX:HG1!': 'COPPER',
-    'CBOT:ZC1!': 'CORN',
-    'CBOT:ZW1!': 'WHEAT',
-    'CBOT:ZS1!': 'SOYBEAN',
-    'ICEUS:KC1!': 'COFFEE',
-    'ICEUS:CC1!': 'COCOA',
-    'ICEUS:SB1!': 'SUGAR',
-    'ICEUS:CT1!': 'COTTON'
-}
 
 
-def get_twelvedata_key():
-    return (
-        os.getenv('TWELVE_DATA_API_KEY')
-        or os.getenv('TWELVEDATA_API_KEY')
-        or ''
-    ).strip()
+def api_key():
+    return os.getenv('TWELVE_DATA_API_KEY') or os.getenv('TWELVEDATA_API_KEY')
 
 
-def json_error(message, status=400):
-    return jsonify(error=message), status
+def request_json(url, timeout=18):
+    req = Request(url, headers={'User-Agent': 'GPT-TRADE-PRO/1.0', 'Accept': 'application/json'})
+    with urlopen(req, timeout=timeout) as response:
+        import json
+        return json.loads(response.read().decode('utf-8'))
 
 
-def fetch_json(url, headers=None, timeout=25):
-    req = Request(
-        url,
-        headers=headers or {'User-Agent': 'GPT-Trade-Pro/1.0'}
-    )
-
-    try:
-        with urlopen(req, timeout=timeout) as response:
-            return json.loads(response.read().decode('utf-8'))
-
-    except HTTPError as exc:
-        detail = exc.read(500).decode('utf-8', 'replace')
-        raise RuntimeError(
-            f'مزود البيانات أعاد HTTP {exc.code}: {detail[:220]}'
-        )
-
-    except (URLError, TimeoutError) as exc:
-        raise RuntimeError(
-            'تعذر الاتصال بمزود البيانات. تحقق من الاتصال.'
-        ) from exc
+def interval_for(value):
+    mapping = {
+        '1m': '1min', '5m': '5min', '15m': '15min',
+        '1h': '1h', '4h': '4h', '1d': '1day'
+    }
+    if value not in mapping:
+        raise ValueError('الإطار الزمني غير مدعوم.')
+    return mapping[value]
 
 
-def twelvedata_symbol(market, raw_symbol):
-    raw = (raw_symbol or '').strip().upper()
-
-    exchange = ''
-    if ':' in raw:
-        exchange, raw = raw.split(':', 1)
-
+def normalize_symbol(market, symbol):
+    symbol = (symbol or '').strip()
+    if not symbol:
+        raise ValueError('رمز الأصل مطلوب.')
     if market == 'Crypto':
-        pair = raw.replace('/', '')
-
-        if '/' in raw:
-            if not re.fullmatch(
-                r'[A-Z0-9]{2,15}/[A-Z0-9]{2,15}', raw
-            ):
-                raise ValueError('رمز العملة الرقمية غير صالح.')
-            return raw, exchange
-
-        for quote in ('USDT', 'USDC', 'BUSD', 'USD', 'BTC', 'ETH'):
-            if pair.endswith(quote) and len(pair) > len(quote):
-                base = pair[:-len(quote)]
-
-                if re.fullmatch(r'[A-Z0-9]{2,15}', base):
-                    return f'{base}/{quote}', exchange
-
-        raise ValueError(
-            'تعذر تحديد زوج العملة. استخدم صيغة مثل BTC/USD أو BTC/USDT.'
-        )
-
-    if market == 'Forex':
-        compact = raw.replace('/', '')
-
-        if not re.fullmatch(r'[A-Z]{6}', compact):
-            raise ValueError(
-                'رمز الفوركس يجب أن يكون مثل EUR/USD.'
-            )
-
-        return compact[:3] + '/' + compact[3:], ''
-
-    if market == 'Stocks':
-        if not re.fullmatch(r'[A-Z0-9.\-]{1,30}', raw):
-            raise ValueError('رمز السهم غير صالح.')
-
-        return raw, exchange
-
-    if market == 'Commodities':
-        known = COMMODITY_SYMBOLS.get(
-            (raw_symbol or '').upper(),
-            COMMODITY_SYMBOLS.get(raw)
-        )
-
-        if known:
-            return known, ''
-
-        if not re.fullmatch(r'[A-Z0-9./_\-]{1,35}', raw):
-            raise ValueError('رمز السلعة غير صالح.')
-
-        return raw, exchange
-
-    raise ValueError('السوق غير مدعوم.')
-
-
-def search_twelvedata_symbols(market, query, key):
-    params = urlencode({
-        'symbol': query,
-        'apikey': key,
-        'outputsize': 30
-    })
-
-    data = fetch_json(
-        f'{TWELVE_DATA_URL}/symbol_search?{params}'
-    )
-
-    if data.get('status') == 'error':
-        raise RuntimeError(
-            str(data.get('message', 'تعذر البحث عن الأصول.'))[:250]
-        )
-
-    results = []
-
-    market_terms = {
-        'Crypto': (
-            'digital currency',
-            'cryptocurrency',
-            'crypto'
-        ),
-        'Forex': (
-            'forex',
-            'currency'
-        ),
-        'Stocks': (
-            'common stock',
-            'stock',
-            'etf',
-            'depositary receipt'
-        ),
-        'Commodities': (
-            'commodity',
-            'physical currency',
-            'energy',
-            'metal',
-            'future'
-        )
-    }.get(market, ())
-
-    for item in data.get('data', []):
-        symbol = str(item.get('symbol') or '').strip()
-        name = str(
-            item.get('instrument_name') or symbol
-        ).strip()
-        exchange = str(item.get('exchange') or '').strip()
-        kind = str(
-            item.get('instrument_type') or ''
-        ).lower()
-
-        if not symbol:
-            continue
-
-        if kind and market_terms:
-            if not any(term in kind for term in market_terms):
-                continue
-
-        if market == 'Forex':
-            if '/' not in symbol and not re.fullmatch(
-                r'[A-Z]{6}', symbol
-            ):
-                continue
-
-        provider_symbol = symbol
-
-        if market == 'Crypto' and exchange:
-            provider_symbol = exchange + ':' + symbol
-
-        if market == 'Stocks' and exchange:
-            tv_symbol = exchange.upper() + ':' + symbol
-        elif market == 'Forex':
-            tv_symbol = 'FX:' + symbol.replace('/', '')
-        elif market == 'Crypto' and exchange:
-            tv_symbol = exchange.upper() + ':' + symbol.replace('/', '')
-        else:
-            tv_symbol = (
-                exchange.upper() + ':' if exchange else ''
-            ) + symbol
-
-        results.append({
-            'name': name[:100],
-            'provider_symbol': provider_symbol,
-            'tv_symbol': tv_symbol,
-            'exchange': exchange[:60],
-            'type': str(
-                item.get('instrument_type') or ''
-            )[:60]
-        })
-
-    return results[:30]
+        if ':' in symbol:
+            symbol = symbol.split(':', 1)[1]
+        if '/' not in symbol and symbol.upper().endswith('USDT'):
+            symbol = symbol[:-4] + '/USD'
+        elif '/' not in symbol and symbol.upper().endswith('USD'):
+            symbol = symbol[:-3] + '/USD'
+    elif market == 'Forex':
+        if symbol.startswith('FX:'):
+            symbol = symbol[3:]
+        if '/' not in symbol and len(symbol) == 6:
+            symbol = symbol[:3] + '/' + symbol[3:]
+    elif market == 'Commodities':
+        aliases = {
+            'OANDA:XAUUSD': 'XAU/USD', 'OANDA:XAGUSD': 'XAG/USD',
+            'OANDA:XPTUSD': 'XPT/USD', 'OANDA:XPDUSD': 'XPD/USD',
+            'TVC:USOIL': 'WTI/USD', 'TVC:UKOIL': 'BRENT/USD'
+        }
+        symbol = aliases.get(symbol, symbol)
+        if ':' in symbol and symbol not in aliases:
+            symbol = symbol.split(':', 1)[1]
+    elif market == 'Stocks':
+        if ':' in symbol:
+            symbol = symbol.split(':', 1)[1]
+    return symbol
 
 
 @app.get('/')
@@ -244,306 +75,144 @@ def home():
 
 @app.get('/api/health')
 def health():
-    return jsonify(
-        ok=True,
-        image_ai_configured=bool(os.getenv('OPENAI_API_KEY')),
-        market_data_configured=bool(get_twelvedata_key()),
-        providers={
-            'crypto': 'Twelve Data API',
-            'forex': 'Twelve Data API',
-            'stocks': 'Twelve Data API',
-            'commodities': 'Twelve Data API'
-        }
-    )
-
-
-@app.get('/api/symbol-search')
-def symbol_search():
-    market = request.args.get('market', '')
-    query = request.args.get('query', '').strip()
-
-    if market not in (
-        'Crypto', 'Forex', 'Stocks', 'Commodities'
-    ):
-        return json_error('اختر سوقاً صحيحاً.')
-
-    if not query or len(query) > 50:
-        return json_error('اكتب اسم الأصل أو رمزه للبحث.')
-
-    key = get_twelvedata_key()
-
-    if not key:
-        return json_error(
-            'البحث يحتاج إلى مفتاح Twelve Data في إعدادات Render.',
-            503
-        )
-
-    try:
-        results = search_twelvedata_symbols(
-            market, query, key
-        )
-
-        return jsonify(
-            results=results,
-            source='Twelve Data'
-        )
-
-    except Exception as exc:
-        logging.exception('Symbol search failed')
-        return json_error(
-            str(exc) or 'تعذر البحث عن الأصول.',
-            502
-        )
+    return jsonify(status='ok', data_provider='Twelve Data', api_key_configured=bool(api_key()))
 
 
 @app.get('/api/market-data')
 def market_data():
-    market = request.args.get('market', '')
-    symbol = request.args.get('symbol', '')
-    interval = request.args.get('interval', '1h')
-
-    if market not in (
-        'Crypto', 'Forex', 'Stocks', 'Commodities'
-    ):
-        return json_error('اختر نوع سوق صحيحاً.')
-
-    if not symbol or len(symbol) > 100:
-        return json_error('رمز الأصل مفقود أو غير صالح.')
-
-    if interval not in INTERVALS:
-        return json_error('الإطار الزمني غير مدعوم.')
-
-    key = get_twelvedata_key()
-
+    key = api_key()
     if not key:
-        return json_error(
-            'أضف مفتاح Twelve Data في إعدادات Render > Environment.',
-            503
-        )
-
+        return jsonify(error='مفتاح مزود البيانات غير مضبوط على الخادم. راجع متغير TWELVE_DATA_API_KEY في Render.'), 503
+    market = request.args.get('market', 'Crypto')
+    raw_symbol = request.args.get('symbol', '')
+    interval = request.args.get('interval', '1m')
     try:
-        provider_symbol, exchange = twelvedata_symbol(
-            market, symbol
-        )
-
-        query = {
-            'symbol': provider_symbol,
-            'interval': INTERVALS[interval],
-            'outputsize': 260,
-            'apikey': key,
-            'format': 'JSON'
-        }
-
-        if exchange:
-            query['exchange'] = exchange
-
-        data = fetch_json(
-            f'{TWELVE_DATA_URL}/time_series?{urlencode(query)}'
-        )
-
-        if data.get('status') == 'error':
-            raise RuntimeError(
-                str(data.get(
-                    'message',
-                    'لم يرجع مزود البيانات أسعاراً لهذا الرمز.'
-                ))[:300]
-            )
-
-        if 'values' not in data:
-            raise RuntimeError(
-                'لم تتوفر بيانات لهذا الأصل. تحقق من الرمز وتغطية المزود.'
-            )
-
-        values = list(reversed(data['values']))
-
-        closes = [
-            float(row['close'])
-            for row in values
-            if row.get('close') not in (None, '')
-        ]
-
-        if len(closes) < 30:
-            return json_error(
-                'البيانات المتاحة غير كافية لحساب المؤشرات.',
-                502
-            )
-
-        latest_time = (
-            values[-1].get('datetime')
-            if values else None
-        )
-
-        return jsonify(
-            closes=closes,
-            latest=float(closes[-1]),
-            source='Twelve Data',
-            symbol=symbol,
-            interval=interval,
-            latest_time=latest_time
-        )
-
+        symbol = normalize_symbol(market, raw_symbol)
+        td_interval = interval_for(interval)
     except ValueError as exc:
-        return json_error(str(exc), 400)
-
-    except Exception as exc:
-        logging.exception('Market data request failed')
-        return json_error(
-            str(exc) or 'تعذر جلب بيانات السوق.',
-            502
+        return jsonify(error=str(exc)), 400
+    params = urlencode({'symbol': symbol, 'interval': td_interval, 'outputsize': 260, 'apikey': key, 'format': 'JSON'})
+    try:
+        data = request_json(f'{TWELVE_DATA_URL}/time_series?{params}')
+        if data.get('status') == 'error' or 'values' not in data:
+            message = data.get('message') or data.get('code') or 'لم يرجع مزود البيانات شموعاً لهذا الرمز.'
+            return jsonify(error=f'Twelve Data: {message}', provider='Twelve Data'), 502
+        rows = list(reversed(data['values']))
+        closes = []
+        for row in rows:
+            try:
+                closes.append(float(row['close']))
+            except (KeyError, TypeError, ValueError):
+                continue
+        if len(closes) < 30:
+            return jsonify(error=f'البيانات التاريخية المتاحة قليلة ({len(closes)} إغلاقاً فقط).'), 502
+        latest = rows[-1]
+        return jsonify(
+            symbol=symbol, market=market, interval=interval,
+            closes=closes, latest_price=closes[-1], latest_time=latest.get('datetime'),
+            source='Twelve Data', count=len(closes),
+            note='وقت آخر شمعة كما أعاده مزود البيانات؛ قد تختلف سرعة التحديث حسب السوق والخطة.'
         )
+    except HTTPError as exc:
+        body = exc.read().decode('utf-8', 'replace')[:500]
+        logging.exception('Twelve Data HTTP error')
+        return jsonify(error=f'خطأ من مزود البيانات (HTTP {exc.code}): {body}'), 502
+    except (URLError, TimeoutError) as exc:
+        logging.exception('Twelve Data connection error')
+        return jsonify(error='تعذر الاتصال بمزود البيانات. تحقق من اتصال الخادم.'), 502
+    except Exception as exc:
+        logging.exception('Market data error')
+        return jsonify(error=f'تعذر معالجة بيانات السوق: {exc}'), 500
 
 
-@app.errorhandler(413)
-def too_large(_error):
-    return json_error('حجم الصورة أكبر من 8MB.', 413)
+@app.get('/api/symbol-search')
+def symbol_search():
+    key = api_key()
+    if not key:
+        return jsonify(error='مفتاح Twelve Data غير مضبوط على الخادم.'), 503
+    query = request.args.get('query', '').strip()
+    market = request.args.get('market', 'Crypto')
+    if len(query) < 1:
+        return jsonify(error='اكتب اسم الأصل أو رمزه.'), 400
+    params = urlencode({'symbol': query, 'apikey': key})
+    try:
+        data = request_json(f'{TWELVE_DATA_URL}/symbol_search?{params}')
+        if data.get('status') == 'error':
+            return jsonify(error=data.get('message', 'تعذر البحث عن الرمز.')), 502
+        allowed = {
+            'Crypto': ('Cryptocurrency', 'Digital Currency'),
+            'Forex': ('Forex', 'Currency'),
+            'Commodities': ('Commodity', 'Commodities'),
+            'Stocks': ('Common Stock', 'ETF', 'Stock')
+        }.get(market, ())
+        results = []
+        for item in data.get('data', []):
+            kind = str(item.get(' instrument_type') or item.get('instrument_type') or item.get('type') or '')
+            if allowed and kind and not any(x.lower() in kind.lower() for x in allowed):
+                continue
+            provider_symbol = item.get('symbol')
+            exchange = item.get('exchange') or item.get('mic_code') or ''
+            if not provider_symbol:
+                continue
+            tv_symbol = provider_symbol
+            if market == 'Forex' and '/' in provider_symbol:
+                tv_symbol = 'FX:' + provider_symbol.replace('/', '')
+            elif market == 'Stocks' and exchange:
+                tv_symbol = exchange.upper() + ':' + provider_symbol
+            elif market == 'Crypto' and '/' in provider_symbol:
+                tv_symbol = 'BINANCE:' + provider_symbol.replace('/', '')
+            results.append({
+                'name': item.get('instrument_name') or provider_symbol,
+                'symbol': provider_symbol, 'provider_symbol': provider_symbol,
+                'tv_symbol': tv_symbol
+            })
+            if len(results) >= 15:
+                break
+        return jsonify(results=results, source='Twelve Data')
+    except Exception as exc:
+        logging.exception('Symbol search error')
+        return jsonify(error=f'تعذر البحث عن الأصل: {exc}'), 502
 
 
 @app.post('/api/analyze-image')
 def analyze_image():
     key = os.getenv('OPENAI_API_KEY')
-
     if not key:
-        return json_error(
-            'تحليل الصور غير مهيأ. أضف OPENAI_API_KEY إذا أردت تفعيله.',
-            503
-        )
-
+        return jsonify(error='خدمة وصف الصور غير مفعلة على الخادم.'), 503
     f = request.files.get('image')
-
-    if not f or not f.filename:
-        return json_error(
-            'لم يتم إرسال صورة. اختر صورة أو التقط صورة بالكاميرا.'
-        )
-
+    if not f:
+        return jsonify(error='لم يتم إرسال صورة.'), 400
     data = f.read()
-
     if not data:
-        return json_error('الملف المرسل فارغ.')
-
-    if len(data) > 8 * 1024 * 1024:
-        return json_error('حجم الصورة أكبر من 8MB.', 413)
-
-    mime = (f.mimetype or '').lower()
-
-    if mime not in (
-        'image/jpeg',
-        'image/png',
-        'image/webp',
-        'image/gif'
-    ):
-        return json_error(
-            'استخدم صورة JPG أو PNG أو WEBP.',
-            415
-        )
-
-    market = request.form.get(
-        'market', 'غير محدد'
-    )[:80]
-
-    asset = request.form.get(
-        'asset', 'غير محدد'
-    )[:120]
-
-    timeframe = request.form.get(
-        'timeframe', 'غير محدد'
-    )[:40]
-
-    b64 = base64.b64encode(data).decode('ascii')
-
+        return jsonify(error='الصورة فارغة.'), 400
+    mime = f.mimetype or 'image/jpeg'
+    if mime not in ('image/jpeg', 'image/png', 'image/webp'):
+        return jsonify(error='صيغة الصورة غير مدعومة.'), 415
+    market = request.form.get('market', 'غير محدد')
+    asset = request.form.get('asset', 'غير محدد')
+    timeframe = request.form.get('timeframe', 'غير محدد')
     try:
+        from openai import OpenAI
+        b64 = base64.b64encode(data).decode('ascii')
         client = OpenAI(api_key=key)
-
         response = client.responses.create(
-            model=os.getenv(
-                'OPENAI_VISION_MODEL',
-                'gpt-4.1-mini'
-            ),
-            input=[{
-                'role': 'user',
-                'content': [
-                    {
-                        'type': 'input_text',
-                        'text': (
-                            'أنت محلل بصري للرسوم البيانية. '
-                            'السوق: ' + market +
-                            '، الأصل: ' + asset +
-                            '، الإطار الزمني: ' + timeframe +
-                            '. افحص الرسم الظاهر فقط. '
-                            'أعد JSON صالحاً فقط بالمفاتيح التالية: '
-                            'direction (UP أو DOWN أو WAIT)، '
-                            'confidence (عدد صحيح من 0 إلى 100)، '
-                            'trend (وصف عربي قصير)، '
-                            'last_candle (وصف عربي أو غير واضح)، '
-                            'pattern (نمط مرئي أو غير واضح)، '
-                            'quality (HIGH أو MEDIUM أو LOW)، '
-                            'reason (سبب مختصر بالعربية)، '
-                            'limitations (حدود القراءة بالعربية). '
-                            'استخدم WAIT إذا كانت الصورة غير واضحة. '
-                            'لا تخترع أسعاراً أو مؤشرات أو أرقاماً. '
-                            'النتيجة وصف احتمالي للرسم فقط، '
-                            'وليست توصية بشراء أو بيع أو تنفيذ صفقة.'
-                        )
-                    },
-                    {
-                        'type': 'input_image',
-                        'image_url': (
-                            f'data:{mime};base64,{b64}'
-                        )
-                    }
-                ]
-            }]
+            model=os.getenv('OPENAI_VISION_MODEL', 'gpt-4.1-mini'),
+            input=[{'role': 'user', 'content': [
+                {'type': 'input_text', 'text': (
+                    'اكتب وصفاً عربياً محايداً لما يظهر بصرياً فقط في صورة مخطط مالي. '
+                    f'السوق: {market}، الأصل: {asset}، الإطار: {timeframe}. '
+                    'صف نوع الرسم والشموع والمؤشرات التي يمكن قراءتها بوضوح، '
+                    'ولا تستنتج اتجاه السعر القادم أو تعطي توصية أو أمر شراء أو بيع أو نسبة نجاح. '
+                    'لا تخترع أي قيمة غير مقروءة، واذكر حدود وضوح الصورة.'
+                )},
+                {'type': 'input_image', 'image_url': f'data:{mime};base64,{b64}'}
+            ]}]
         )
-
-        output = response.output_text or ''
-        cleaned = output.strip()
-
-        if cleaned.startswith('```'):
-            cleaned = cleaned.split('\n', 1)[-1]
-
-            if cleaned.rstrip().endswith('```'):
-                cleaned = cleaned.rstrip()[:-3].strip()
-
-        try:
-            result = json.loads(cleaned)
-
-            if result.get('direction') not in (
-                'UP', 'DOWN', 'WAIT'
-            ):
-                result['direction'] = 'WAIT'
-
-            result['confidence'] = max(
-                0,
-                min(100, int(result.get('confidence', 0)))
-            )
-
-            return jsonify(analysis=result)
-
-        except (ValueError, TypeError):
-            return jsonify(analysis={
-                'direction': 'WAIT',
-                'confidence': 0,
-                'trend': 'تعذر استخراج تصنيف منظم',
-                'last_candle': 'غير محدد',
-                'pattern': 'غير محدد',
-                'quality': 'LOW',
-                'reason': output[:1800] or 'لم يرجع النموذج نتيجة.',
-                'limitations': (
-                    'تعذر قراءة النتيجة. أعد المحاولة بصورة أوضح.'
-                )
-            })
-
-    except Exception:
-        logging.exception('Image analysis request failed')
-
-        return json_error(
-            'فشل تحليل الصورة. راجع Render > Logs وتأكد من إعداد المفتاح والنموذج.',
-            502
-        )
+        return jsonify(analysis=response.output_text)
+    except Exception as exc:
+        logging.exception('Image description failed')
+        return jsonify(error='تعذر وصف الصورة. تحقق من إعداد API وتوفر رصيد الخدمة.'), 502
 
 
 if __name__ == '__main__':
-    app.run(
-        host='0.0.0.0',
-        port=int(os.getenv('PORT', '8000')),
-        debug=False
-    )
+    app.run(host='0.0.0.0', port=int(os.getenv('PORT', '8000')), debug=False)
