@@ -14,6 +14,9 @@ app = Flask(__name__, static_folder='.')
 app.config['MAX_CONTENT_LENGTH'] = 8 * 1024 * 1024
 
 TWELVE_DATA_URL = 'https://api.twelvedata.com'
+GDELT_DOC_URL = 'https://api.gdeltproject.org/api/v2/doc/doc'
+NEWS_CACHE = {}
+NEWS_CACHE_SECONDS = 180
 
 
 def api_key():
@@ -76,6 +79,88 @@ def home():
 @app.get('/api/health')
 def health():
     return jsonify(status='ok', data_provider='Twelve Data', api_key_configured=bool(api_key()))
+
+
+@app.get('/api/news')
+def market_news():
+    """Return source-linked news headlines; this endpoint does not score or interpret them."""
+    import re
+    import time
+
+    market = request.args.get('market', 'Stocks')
+    name = (request.args.get('name') or '').strip()[:80]
+    raw_symbol = (request.args.get('symbol') or '').strip()[:80]
+    if not name and not raw_symbol:
+        return jsonify(error='حدد الأصل لعرض الأخبار المرتبطة به.'), 400
+
+    def safe_term(value):
+        value = re.sub(r'[^A-Za-z0-9 ._/-]', ' ', value)
+        return ' '.join(value.split())[:50]
+
+    safe_name = safe_term(name)
+    safe_symbol = safe_term(raw_symbol.split(':')[-1])
+    terms = []
+    if safe_name:
+        # Disambiguate the common Apple stock name from the fruit.
+        if market == 'Stocks' and safe_name.lower() == 'apple':
+            safe_name = 'Apple Inc'
+        terms.append(f'"{safe_name}"')
+    if safe_symbol and safe_symbol.lower() not in {x.lower().strip('"') for x in terms}:
+        terms.append(f'"{safe_symbol}"')
+    query = ' OR '.join(terms)
+    if market == 'Forex':
+        query = f'({query}) AND (forex OR currency OR "exchange rate")'
+    elif market == 'Commodities':
+        query = f'({query}) AND (commodity OR commodities OR market)'
+
+    cache_key = (market, query)
+    now = time.time()
+    cached = NEWS_CACHE.get(cache_key)
+    if cached and now - cached[0] < NEWS_CACHE_SECONDS:
+        return jsonify(cached[1])
+
+    params = urlencode({
+        'query': query,
+        'mode': 'ArtList',
+        'format': 'json',
+        'maxrecords': 10,
+        'timespan': '7d',
+        'sort': 'DateDesc'
+    })
+    try:
+        data = request_json(f'{GDELT_DOC_URL}?{params}', timeout=22)
+        articles = []
+        for item in data.get('articles', []):
+            url = item.get('url')
+            title = item.get('title')
+            if not isinstance(url, str) or not url.startswith(('https://', 'http://')) or not title:
+                continue
+            articles.append({
+                'title': str(title)[:400],
+                'url': url,
+                'source': str(item.get('domain') or 'مصدر غير محدد')[:120],
+                'observed_at': str(item.get('seendate') or ''),
+                'language': str(item.get('language') or ''),
+                'source_country': str(item.get('sourcecountry') or '')
+            })
+        result = {
+            'articles': articles,
+            'count': len(articles),
+            'provider': 'GDELT DOC 2.0',
+            'query': query,
+            'note': 'تاريخ الرصد كما يورده GDELT، وليس بالضرورة وقت النشر الأصلي. افتح رابط المصدر للتحقق من التفاصيل.'
+        }
+        NEWS_CACHE[cache_key] = (now, result)
+        return jsonify(result)
+    except HTTPError as exc:
+        logging.exception('GDELT news HTTP error')
+        return jsonify(error=f'تعذر جلب الأخبار من GDELT (HTTP {exc.code}). حاول لاحقاً.'), 502
+    except (URLError, TimeoutError):
+        logging.exception('GDELT news connection error')
+        return jsonify(error='تعذر الاتصال بمصدر الأخبار حالياً. حاول لاحقاً.'), 502
+    except Exception as exc:
+        logging.exception('GDELT news error')
+        return jsonify(error='تعذر معالجة الأخبار حالياً.'), 502
 
 
 @app.get('/api/market-data')
