@@ -39,9 +39,6 @@ video,img{width:100%;max-height:250px;object-fit:contain;background:#050706;bord
 .scanner{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
 .scanbox{background:#202722;border:1px solid #3d4840;border-radius:12px;padding:10px}
 .scanbox small{display:block;color:#aab6ad;font-size:11px}.scanbox strong{display:block;margin-top:5px;font-size:14px}
-.scan-direction{font-size:22px!important;font-weight:950}
-.scan-meter{height:8px;background:#354039;border-radius:20px;overflow:hidden;margin-top:7px}
-.scan-meter i{display:block;height:100%;width:0;background:var(--green)}
 .scan-action{width:100%;border:1px solid #48d995;background:#17442f;color:#baffd5;font-weight:900;padding:13px;border-radius:12px;margin-top:10px;cursor:pointer}
 .up{color:#59e2a0}.down{color:#ff8585}.flat{color:#ffd477}
 #trendStrength{font-size:12px;color:#a9f2c8;font-weight:800}
@@ -54,12 +51,13 @@ video,img{width:100%;max-height:250px;object-fit:contain;background:#050706;bord
 </style></head><body>
 <header><div class="logo">GPT <span>TRADE PRO</span></div><div class="status">● تحليل السوق · بيانات مباشرة حسب المزود</div></header>
 <main><section class="card"><h2>مخطط السوق</h2><b id="symbol">BTCUSDT</b><div id="tv"><div class="chart-loading">جارٍ تحميل مخطط السوق…</div></div><div id="chartStatus" class="muted" role="status">المخطط يحتاج اتصال إنترنت. افتح التطبيق عبر HTTPS أو localhost، وليس من عارض ملفات content://.</div><button class="secondary" id="retryChart" style="width:100%;margin-top:8px">إعادة تحميل المخطط</button>
-<h2 style="margin-top:18px">قراءة المؤشرات</h2><div class="result"><b id="bias">بانتظار التحليل</b><div id="trendStrength">توافق المؤشرات: —</div><p class="muted" id="explain">اختر السوق والأصل والإطار الزمني.</p><div class="metrics"><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 50 / 200</small><b id="ema">—</b></div><div class="metric"><small>MACD مبسط</small><b id="macd">—</b></div><div class="metric"><small>التغير</small><b id="change">—</b></div><div class="metric"><small>السعر الحالي</small><b id="currentPrice">—</b></div><div class="metric"><small>تقدير حسابي للسعر</small><b id="futurePrice">—</b></div></div><p class="muted" id="forecastNote">السعر المستقبلي تقدير حسابي غير مضمون.</p></div></section>
+<h2 style="margin-top:18px">قراءة المؤشرات التاريخية</h2><div class="result"><b id="bias">بانتظار قراءة البيانات</b><div id="trendStrength">حالة المؤشرات: —</div><p class="muted" id="explain">اختر السوق والأصل والإطار الزمني لعرض وصف البيانات التاريخية.</p><div class="metrics"><div class="metric"><small>RSI 14</small><b id="rsi">—</b></div><div class="metric"><small>EMA 50 / 200</small><b id="ema">—</b></div><div class="metric"><small>MACD مبسط</small><b id="macd">—</b></div><div class="metric"><small>التغير بين آخر إغلاقين</small><b id="change">—</b></div><div class="metric"><small>آخر سعر متاح</small><b id="currentPrice">—</b></div><div class="metric"><small>عدد الإغلاقات المستخدمة</small><b id="dataCount">—</b></div></div><p class="muted" id="forecastNote">هذه أوصاف حسابية لبيانات سابقة، ولا تمثل توقعاً للسعر أو توصية مالية.</p></div>
+<div class="result" id="followTimerPanel" aria-live="polite"><b>مؤقت متابعة البيانات</b><div class="metrics" style="grid-template-columns:1fr"><div class="metric"><small>الوقت المتبقي حتى موعد المراجعة</small><b id="followTimer" style="font-size:28px;direction:ltr;text-align:center">—</b></div></div><p class="muted" id="followTimerNote">ابدأ قراءة المؤشرات لتشغيل المؤقت حسب الإطار الزمني المختار. المؤقت للتذكير بتحديث البيانات فقط.</p></div></section>
 <aside class="card"><h2>إعداد التحليل</h2><label>نوع السوق</label><div class="grid" id="markets"><button class="choice active" data-m="Crypto">₿ العملات الرقمية</button><button class="choice" data-m="Forex">💱 الفوركس</button><button class="choice" data-m="Commodities">🛢️ السلع</button><button class="choice" data-m="Stocks">📈 الأسهم</button></div>
-<label>الأصل المالي</label><select id="asset"></select><div class="grid" style="margin-top:8px"><input id="assetSearch" placeholder="ابحث عن زوج أو سهم أو سلعة (مثال: AUD/USD)" style="min-width:0;padding:10px;background:#071329;color:white;border:1px solid #38517d;border-radius:9px"><button class="secondary" id="searchAsset">بحث عن الأصل</button></div><p class="muted" id="searchStatus">يمكنك البحث عن رموز إضافية حسب تغطية مزود البيانات.</p><label>المدة الزمنية للتوقع (من نفس إطار البيانات)</label><div class="choices" id="frames"><button class="tf active" data-t="1m">1m</button><button class="tf" data-t="5m">5m</button><button class="tf" data-t="15m">15m</button><button class="tf" data-t="1h">1h</button><button class="tf" data-t="4h">4h</button><button class="tf" data-t="1d">1D</button></div>
-<button class="primary" id="analyze">تحليل اتجاه السوق</button>
+<label>الأصل المالي</label><select id="asset"></select><div class="grid" style="margin-top:8px"><input id="assetSearch" placeholder="ابحث عن زوج أو سهم أو سلعة (مثال: AUD/USD)" style="min-width:0;padding:10px;background:#071329;color:white;border:1px solid #38517d;border-radius:9px"><button class="secondary" id="searchAsset">بحث عن الأصل</button></div><p class="muted" id="searchStatus">يمكنك البحث عن رموز إضافية حسب تغطية مزود البيانات.</p><label>الإطار الزمني للبيانات</label><div class="choices" id="frames"><button class="tf active" data-t="1m">1m</button><button class="tf" data-t="5m">5m</button><button class="tf" data-t="15m">15m</button><button class="tf" data-t="1h">1h</button><button class="tf" data-t="4h">4h</button><button class="tf" data-t="1d">1D</button></div>
+<button class="primary" id="analyze">قراءة المؤشرات</button>
 <h2>تحليل صورة الرسم البياني</h2><div class="uploads"><button class="secondary" id="camBtn">📷 فتح الكاميرا</button><label class="upload">🖼️ اختيار صورة<input id="file" type="file" accept="image/*"></label></div>
-<div id="camera"><video id="video" autoplay playsinline></video><div class="grid"><button class="secondary" id="snap">التقاط</button><button class="secondary" id="closeCam">إغلاق</button></div></div><canvas id="capture" hidden></canvas><img id="preview" alt="معاينة الصورة"><button id="vision" class="scan-action" style="display:none">تحليل الصورة</button><div class="result"><b>CHART SCANNER · نتيجة فحص الصورة</b><div class="scanner"><div class="scanbox"><small>الاتجاه المرئي</small><strong id="scanDirection" class="scan-direction">WAIT</strong></div><div class="scanbox"><small>قوة الثقة البصرية</small><strong id="scanConfidence">—</strong><div class="scan-meter"><i id="scanMeter"></i></div></div><div class="scanbox"><small>TREND</small><strong id="scanTrend">—</strong></div><div class="scanbox"><small>LAST CANDLE</small><strong id="scanCandle">—</strong></div><div class="scanbox"><small>PATTERN</small><strong id="scanPattern">—</strong></div><div class="scanbox"><small>QUALITY</small><strong id="scanQuality">—</strong></div></div><p id="visionResult" class="muted">التقط صورة واضحة للرسم ثم اضغط SCAN. إذا تعذرت قراءة الشموع فستكون النتيجة WAIT.</p></div>
+<div id="camera"><video id="video" autoplay playsinline></video><div class="grid"><button class="secondary" id="snap">التقاط</button><button class="secondary" id="closeCam">إغلاق</button></div></div><canvas id="capture" hidden></canvas><img id="preview" alt="معاينة الصورة"><button id="vision" class="scan-action" style="display:none">تحليل الصورة</button><div class="result"><b>وصف الرسم المرفوع</b><p id="visionResult" class="muted">التقط صورة واضحة للرسم ثم اضغط تحليل الصورة. سيعرض الوصف العناصر المرئية فقط، إذا كانت خدمة الصور متاحة.</p></div>
 <h2 style="margin-top:18px">سجل التحليلات</h2><div id="history" class="history">لا يوجد سجل بعد.</div><p class="muted">هذه لوحة معلومات وتحليل احتمالي فقط. لا تنفذ صفقات ولا تقدم توصية شراء أو بيع، ولا تضمن اتجاه السعر.</p></aside></main>
 <script>
 const lists={
@@ -123,7 +121,7 @@ $('searchAsset').onclick=async()=>{
   if(!data.results||!data.results.length)throw Error('لم يتم العثور على أصل مطابق لدى مزود البيانات.');
   let added=0,firstIndex=-1;
   for(const item of data.results){
-   const entry=[item.name,item.tv_symbol,item.tv_symbol];
+   const entry=[item.name,item.tv_symbol,item.provider_symbol || item.symbol || item.tv_symbol];
    let idx=lists[market].findIndex(x=>x[2]===entry[2]);
    if(idx<0){lists[market].push(entry);idx=lists[market].length-1;added++}
    if(firstIndex<0)firstIndex=idx;
@@ -136,7 +134,7 @@ $('searchAsset').onclick=async()=>{
 };
 $('assetSearch').addEventListener('keydown',e=>{if(e.key==='Enter')$('searchAsset').click()});
 
-document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-m]').forEach(x=>x.classList.remove('active'));b.classList.add('active');market=b.dataset.m;assets()});$('asset').onchange=chart;$('retryChart').onclick=chart;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-t]').forEach(x=>x.classList.remove('active'));b.classList.add('active');tf=b.dataset.t;chart()});
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-m]').forEach(x=>x.classList.remove('active'));b.classList.add('active');market=b.dataset.m;assets()});$('asset').onchange=chart;$('retryChart').onclick=chart;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-t]').forEach(x=>x.classList.remove('active'));b.classList.add('active');tf=b.dataset.t;if(followTimerInterval){clearInterval(followTimerInterval);followTimerInterval=null}$('followTimer').textContent='—';$('followTimerNote').textContent='تم تغيير الإطار الزمني. اضغط قراءة المؤشرات لبدء مؤقت المتابعة.';chart()});
 function ema(a,n){if(!Array.isArray(a)||a.length<n)return NaN;const k=2/(n+1);let v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v}
 function rsi(a){if(!Array.isArray(a)||a.length<15)return NaN;let gains=0,losses=0;for(let i=a.length-14;i<a.length;i++){const d=a[i]-a[i-1];if(d>0)gains+=d;else losses-=d}if(losses===0)return gains===0?50:100;return 100-(100/(1+gains/losses))}
 
@@ -162,59 +160,110 @@ function formatPrice(value){
 function horizonLabel(value){
  return ({'1m':'دقيقة واحدة','5m':'5 دقائق','15m':'15 دقيقة','1h':'ساعة','4h':'4 ساعات','1d':'24 ساعة'})[value]||value;
 }
-async function analyze(){
- const btn=$('analyze'),asset=current();
- btn.disabled=true;btn.textContent='جارٍ جلب بيانات السوق وحساب التوقع…';
- $('bias').textContent='جارٍ التحليل';$('bias').className='flat';
- $('explain').textContent='يتم جلب بيانات الأسعار التاريخية من مزود السوق.';
- try{
-  const data=await getMarketCloses(asset,tf);
-  const closes=data.closes.map(Number).filter(Number.isFinite);
-  if(closes.length<200)throw new Error('يلزم توفر 200 إغلاق على الأقل لحساب EMA 200. اختر إطاراً آخر أو تحقق من مزود البيانات.');
-  const latest=closes[closes.length-1],previous=closes[closes.length-2];
-  const e12=ema(closes.slice(-80),12),e26=ema(closes.slice(-80),26),e50=ema(closes,50),e200=ema(closes,200),rv=rsi(closes),macd=e12-e26;
-  const change=previous?((latest-previous)/previous)*100:0;
-  const slope=linearSlope(closes.slice(-12));
-  const regressionReturn=latest?(slope/latest):0;
-  const emaReturn=e200?(e50-e200)/e200:0;
-  const momentumReturn=closes.length>=6&&closes[closes.length-6]?
-    (latest-closes[closes.length-6])/closes[closes.length-6]/5:0;
-  const rsiComponent=(rv-50)/50*0.0005;
-  let projectedReturn=0.55*regressionReturn+0.25*emaReturn+0.20*momentumReturn+rsiComponent;
-  projectedReturn=Math.max(-0.02,Math.min(0.02,projectedReturn));
-  const future=latest*(1+projectedReturn);
-  const score=0.55*(emaReturn*100)+0.30*(momentumReturn*100)+0.15*((rv-50)/50);
-  const threshold=Math.max(0.00015,Math.abs(latest)*0.000000001);
-  let direction='محايد — لا يوجد اتجاه واضح',cls='flat';
-  if(projectedReturn>threshold&&score>0.015){direction='صعود محتمل ↑';cls='up'}
-  else if(projectedReturn< -threshold&&score< -0.015){direction='هبوط محتمل ↓';cls='down'}
-  $('bias').textContent=direction;$('bias').className=cls;
-  $('explain').textContent=`${asset[0]} · أفق التوقع: ${horizonLabel(tf)} · مصدر البيانات: ${data.source}. التوقع امتداد حسابي لاتجاهات سابقة وليس معرفة مؤكدة بالمستقبل.`;
-  $('rsi').textContent=rv.toFixed(2);
-  $('ema').textContent=`${formatPrice(e50)} / ${formatPrice(e200)}`;
-  $('macd').textContent=formatPrice(macd);
-  const agreement=[e50>e200,rv>50,macd>0,momentumReturn>0].filter(Boolean).length;
-  $('trendStrength').textContent=`توافق المؤشرات: ${agreement}/4 · ليس احتمال ربح`;
-  $('change').textContent=change.toFixed(4)+'%';
-  $('currentPrice').textContent=formatPrice(latest);
-  $('futurePrice').textContent=formatPrice(future);
-  $('forecastNote').textContent=`السعر المتوقع تقدير تقريبي بعد ${horizonLabel(tf)} اعتماداً على بيانات الإطار المختار. قد يختلف السعر الفعلي، وقد تتأخر بيانات بعض الأسواق.`;
-  const h=document.createElement('div');
-  h.textContent=new Date().toLocaleString()+' — '+asset[0]+' — '+horizonLabel(tf)+' — '+direction+' — '+formatPrice(future);
-  $('history').prepend(h);
- }catch(e){
-  $('bias').textContent='تعذر إكمال التحليل';$('bias').className='flat';
-  $('explain').textContent=e.message;
-  ['rsi','ema','macd','change','currentPrice','futurePrice','trendStrength'].forEach(id=>$(id).textContent='—');
-  $('forecastNote').textContent='تحقق من إعداد مزود البيانات ورمز الأصل والإطار الزمني.';
- }
- finally{btn.disabled=false;btn.textContent='تحليل اتجاه السوق'}
+let followTimerInterval=null;
+function startFollowTimer(){
+  if(followTimerInterval)clearInterval(followTimerInterval);
+  const durations={'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400};
+  let remaining=durations[tf]||60;
+  const output=$('followTimer'),note=$('followTimerNote');
+  const render=()=>{
+    const h=String(Math.floor(remaining/3600)).padStart(2,'0');
+    const m=String(Math.floor((remaining%3600)/60)).padStart(2,'0');
+    const sec=String(remaining%60).padStart(2,'0');
+    output.textContent=(h!=='00'?h+':':'')+m+':'+sec;
+    if(remaining===0){
+      clearInterval(followTimerInterval);followTimerInterval=null;
+      note.textContent='انتهت فترة المتابعة. اضغط «قراءة المؤشرات» لجلب بيانات جديدة.';
+      return;
+    }
+    remaining--;
+  };
+  note.textContent='المؤقت مرتبط بالإطار '+horizonLabel(tf)+'، وهو تذكير بموعد مراجعة البيانات وليس توقعاً لحركة السعر.';
+  render();
+  followTimerInterval=setInterval(render,1000);
 }
+async function analyze(){
+  const btn=$('analyze'),asset=current();
+  btn.disabled=true;btn.textContent='جارٍ جلب البيانات وحساب المؤشرات…';
+  $('bias').textContent='جارٍ قراءة البيانات';$('bias').className='flat';
+  $('explain').textContent='يتم جلب الإغلاقات التاريخية من مزود البيانات.';
+  try{
+    const data=await getMarketCloses(asset,tf);
+    const closes=data.closes.map(Number).filter(Number.isFinite);
+    if(closes.length<30)throw new Error('لا تتوفر إغلاقات تاريخية كافية لحساب المؤشرات.');
+    const latest=closes[closes.length-1],previous=closes[closes.length-2];
+    const e12=ema(closes.slice(-80),12),e26=ema(closes.slice(-80),26);
+    const e50=ema(closes.slice(-Math.min(closes.length,200)),50);
+    const e200=closes.length>=200?ema(closes.slice(-200),200):NaN;
+    const rv=rsi(closes),macd=e12-e26;
+    const change=previous?((latest-previous)/previous)*100:0;
 
+    let rsiText='ضمن النطاق الأوسط';
+    if(rv>=70)rsiText='ضمن نطاق مرتفع تاريخياً';
+    else if(rv<=30)rsiText='ضمن نطاق منخفض تاريخياً';
+
+    let emaText='غير متاح';
+    if(Number.isFinite(e50)&&Number.isFinite(e200))
+      emaText=`${formatPrice(e50)} / ${formatPrice(e200)} · ${e50>e200?'EMA 50 أعلى من EMA 200':'EMA 50 أدنى من EMA 200'}`;
+    else if(Number.isFinite(e50))
+      emaText=`${formatPrice(e50)} / لا تتوفر بيانات كافية لـ EMA 200`;
+
+    let macdText='قريب من الصفر';
+    if(macd>0)macdText='قيمة موجبة';
+    else if(macd<0)macdText='قيمة سالبة';
+
+    let historicalState='قراءة تاريخية مختلطة';
+    if(Number.isFinite(e50)&&Number.isFinite(e200)){
+      if(e50>e200)historicalState='المتوسط EMA 50 أعلى من EMA 200 في البيانات المتاحة';
+      else if(e50<e200)historicalState='المتوسط EMA 50 أدنى من EMA 200 في البيانات المتاحة';
+      else historicalState='المتوسطان متقاربان في البيانات المتاحة';
+    }
+
+    $('bias').textContent='ملخص تاريخي للمؤشرات';
+    $('bias').className='flat';
+    $('explain').textContent=`${asset[0]} · الإطار ${tf} · المصدر: ${data.source||'مزود البيانات'} · آخر تحديث: ${data.latest_time||'غير محدد'}. هذا وصف للبيانات السابقة فقط.`;
+    $('rsi').textContent=Number.isFinite(rv)?`${rv.toFixed(2)} · ${rsiText}`:'غير متاح';
+    $('ema').textContent=emaText;
+    $('macd').textContent=`${formatPrice(macd)} · ${macdText}`;
+    $('change').textContent=(change>=0?'+':'')+change.toFixed(4)+'%';
+    $('currentPrice').textContent=formatPrice(latest);
+    $('dataCount').textContent=String(closes.length);
+    $('trendStrength').textContent=historicalState;
+    $('forecastNote').textContent='RSI وEMA وMACD مؤشرات مشتقة من بيانات تاريخية، وقد تختلف قراءتها باختلاف مزود البيانات والإطار الزمني. لا تتنبأ هذه اللوحة بالسعر.';
+    const h=document.createElement('div');
+    h.textContent=new Date().toLocaleString()+' — '+asset[0]+' — '+tf+' — '+historicalState;
+    $('history').prepend(h);
+    startFollowTimer();
+  }catch(e){
+    $('bias').textContent='تعذر قراءة المؤشرات';$('bias').className='flat';
+    $('explain').textContent=e.message;
+    ['rsi','ema','macd','change','currentPrice','dataCount','trendStrength'].forEach(id=>$(id).textContent='—');
+    $('forecastNote').textContent='تحقق من إعداد مزود البيانات ورمز الأصل والإطار الزمني.';
+  }finally{
+    btn.disabled=false;btn.textContent='قراءة المؤشرات';
+  }
+}
 $('analyze').onclick=analyze;
 async function openCamera(){try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('الكاميرا غير مدعومة في هذا المتصفح. افتح الموقع عبر HTTPS.');stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});$('video').srcObject=stream;$('camera').style.display='block'}catch(e){$('visionResult').textContent='الكاميرا تحتاج HTTPS وصلاحية الوصول.'}}function closeCamera(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('camera').style.display='none'}
 function setImage(b){imageBlob=b;$('preview').src=URL.createObjectURL(b);$('preview').style.display='block';$('vision').style.display='block';$('visionResult').textContent='الصورة جاهزة. اضغط تحليل الصورة لإرسالها إلى خادم AI إذا تم إعداده.'}
 $('camBtn').onclick=openCamera;$('closeCam').onclick=closeCamera;$('snap').onclick=()=>{let v=$('video'),c=$('capture');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);c.toBlob(b=>setImage(b),'image/jpeg',.9);closeCamera()};$('file').onchange=e=>{if(e.target.files[0])setImage(e.target.files[0])};
-$('vision').onclick=async()=>{if(!imageBlob)return;$('vision').disabled=true;$('vision').textContent='جارٍ فحص الرسم…';$('visionResult').textContent='جارٍ الاتصال بخدمة تحليل الصور…';let fd=new FormData();fd.append('image',imageBlob,'chart.jpg');fd.append('market',market);fd.append('asset',current()[0]);fd.append('timeframe',tf);try{let r=await fetch('/api/analyze-image',{method:'POST',body:fd});let j=await r.json();if(!r.ok)throw Error(j.error||'فشل الطلب');let a=j.analysis||{};$('scanDirection').textContent=a.direction||'WAIT';$('scanDirection').className='scan-direction '+(a.direction==='UP'?'up':a.direction==='DOWN'?'down':'flat');let conf=Number(a.confidence)||0;$('scanConfidence').textContent=conf+'%';$('scanMeter').style.width=conf+'%';$('scanTrend').textContent=a.trend||'—';$('scanCandle').textContent=a.last_candle||'—';$('scanPattern').textContent=a.pattern||'—';$('scanQuality').textContent=a.quality||'—';$('visionResult').textContent=[a.reason||'',a.limitations||''].filter(Boolean).join(' · ')||'اكتمل الفحص.'}catch(e){$('scanDirection').textContent='WAIT';$('scanConfidence').textContent='—';$('scanMeter').style.width='0';$('visionResult').textContent=e.message+' تأكد من إعداد OPENAI_API_KEY، ومن رصيد API، ثم راجع Render > Logs.'}finally{$('vision').disabled=false;$('vision').textContent='SCAN · فحص الرسم المصوّر'}};
+$('vision').onclick=async()=>{
+  if(!imageBlob)return;
+  $('vision').disabled=true;$('vision').textContent='جارٍ تحليل الصورة…';
+  $('visionResult').textContent='جارٍ الاتصال بخدمة تحليل الصور…';
+  const fd=new FormData();
+  fd.append('image',imageBlob,'chart.jpg');
+  fd.append('market',market);fd.append('asset',current()[0]);fd.append('timeframe',tf);
+  try{
+    const r=await fetch('/api/analyze-image',{method:'POST',body:fd});
+    const j=await r.json();
+    if(!r.ok)throw Error(j.error||'تعذر تحليل الصورة');
+    $('visionResult').textContent=typeof j.analysis==='string'?j.analysis:JSON.stringify(j.analysis||j);
+  }catch(e){
+    $('visionResult').textContent=e.message+' تحقق من إعداد خدمة الصور ورصيد API إن كانت الخدمة تستخدم واجهة مدفوعة.';
+  }finally{
+    $('vision').disabled=false;$('vision').textContent='تحليل الصورة';
+  }
+}
 assets();
 </script></body></html>
