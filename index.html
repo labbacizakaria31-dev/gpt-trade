@@ -46,6 +46,16 @@ video,img{width:100%;max-height:250px;object-fit:contain;background:#050706;bord
 .bottom-nav a{color:#aeb9b1;text-decoration:none;font-size:11px;font-weight:750;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:60px;padding:5px 9px;border-radius:12px}
 .bottom-nav a.active{color:#8ff0b8;background:#19452f}.bottom-nav span{font-size:18px;line-height:1.2}
 .section-note{border:1px solid #344238;background:#151d18;border-radius:12px;padding:10px;margin-top:10px}
+
+.news-card{grid-column:1/-1}
+.news-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.news-head h2{margin:0}
+.news-list{display:grid;grid-template-columns:1fr;gap:9px;margin-top:12px}
+.news-item{background:#202722;border:1px solid #3c4840;border-radius:13px;padding:12px;min-width:0}
+.news-item a{color:#b8f5d1;text-decoration:none;font-weight:800;line-height:1.6}
+.news-item a:hover{text-decoration:underline}
+.news-meta{font-size:11px;color:#aab6ad;margin-top:7px;line-height:1.6;overflow-wrap:anywhere}
+.news-empty{background:#171d19;border:1px dashed #3c4840;border-radius:12px;padding:12px;color:#b7c2bb;font-size:12px}
 @media(min-width:780px){main{grid-template-columns:1.15fr .85fr;padding:18px}.card{padding:18px}#tv{height:430px}.bottom-nav{max-width:520px;left:50%;transform:translateX(-50%);border:1px solid #354039;border-bottom:0;border-radius:18px 18px 0 0}}
 @media(max-width:390px){.choices{grid-template-columns:repeat(3,1fr)}header{padding:14px 12px}.logo{font-size:18px}.status{font-size:10px}}
 </style></head><body>
@@ -58,7 +68,14 @@ video,img{width:100%;max-height:250px;object-fit:contain;background:#050706;bord
 <button class="primary" id="analyze">قراءة المؤشرات</button>
 <h2>تحليل صورة الرسم البياني</h2><div class="uploads"><button class="secondary" id="camBtn">📷 فتح الكاميرا</button><label class="upload">🖼️ اختيار صورة<input id="file" type="file" accept="image/*"></label></div>
 <div id="camera"><video id="video" autoplay playsinline></video><div class="grid"><button class="secondary" id="snap">التقاط</button><button class="secondary" id="closeCam">إغلاق</button></div></div><canvas id="capture" hidden></canvas><img id="preview" alt="معاينة الصورة"><button id="vision" class="scan-action" style="display:none">تحليل الصورة</button><div class="result"><b>وصف الرسم المرفوع</b><p id="visionResult" class="muted">التقط صورة واضحة للرسم ثم اضغط تحليل الصورة. سيعرض الوصف العناصر المرئية فقط، إذا كانت خدمة الصور متاحة.</p></div>
-<h2 style="margin-top:18px">سجل التحليلات</h2><div id="history" class="history">لا يوجد سجل بعد.</div><p class="muted">هذه لوحة معلومات وتحليل احتمالي فقط. لا تنفذ صفقات ولا تقدم توصية شراء أو بيع، ولا تضمن اتجاه السعر.</p></aside></main>
+<h2 style="margin-top:18px">سجل التحليلات</h2><div id="history" class="history">لا يوجد سجل بعد.</div><p class="muted">هذه لوحة معلومات وتحليل احتمالي فقط. لا تنفذ صفقات ولا تقدم توصية شراء أو بيع، ولا تضمن اتجاه السعر.</p></aside>
+<section class="card news-card" aria-labelledby="newsHeading">
+  <div class="news-head"><h2 id="newsHeading">أخبار مرتبطة بالأصل المختار</h2><button class="secondary" id="refreshNews" type="button">تحديث الأخبار</button></div>
+  <p id="newsStatus" class="muted" role="status">جارٍ تحميل الأخبار من المصدر…</p>
+  <div id="newsList" class="news-list"></div>
+  <p class="muted">المصدر: GDELT DOC 2.0. يعرض هذا القسم عناوين وروابط منشورة من مواقع خارجية فقط؛ لا يصنّف الأخبار ولا يستنتج منها حركة الأسعار. تاريخ الرصد قد يختلف عن وقت النشر الأصلي. <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener noreferrer">عن GDELT</a>.</p>
+</section>
+</main>
 <script>
 const lists={
 Crypto:[
@@ -90,6 +107,43 @@ Stocks:[
 ]
 };
 let market='Crypto',tf='1m',stream=null,imageBlob=null;const $=x=>document.getElementById(x);function current(){return lists[market][+$('asset').value||0]}
+
+function formatNewsDate(value){
+ if(!value)return 'وقت الرصد غير متاح';
+ const m=String(value).match(/^(\d{4})(\d{2})(\d{2})T?(\d{2})?(\d{2})?(\d{2})?Z?$/);
+ if(!m)return value;
+ const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0)));
+ return d.toLocaleString('ar-DZ',{timeZone:'Africa/Algiers'});
+}
+async function loadNews(){
+ const list=$('newsList'),status=$('newsStatus');
+ const asset=current();
+ if(!asset){status.textContent='اختر أصلاً لعرض الأخبار.';list.replaceChildren();return}
+ status.textContent='جارٍ جلب العناوين المرتبطة بـ '+asset[0]+'…';
+ list.replaceChildren();
+ try{
+  const params=new URLSearchParams({market,name:asset[0],symbol:asset[2]||asset[1]});
+  const response=await fetch('/api/news?'+params,{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'تعذر جلب الأخبار');
+  if(!Array.isArray(data.articles)||!data.articles.length){
+   status.textContent='لم يعثر المصدر على عناوين مطابقة خلال آخر 7 أيام. هذا لا يعني عدم وجود أخبار.';
+   return;
+  }
+  status.textContent=`تم جلب ${data.count} عناوين من ${data.provider} للأصل ${asset[0]}.`;
+  for(const article of data.articles){
+   const item=document.createElement('article');item.className='news-item';
+   const link=document.createElement('a');link.href=article.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=article.title;
+   const meta=document.createElement('div');meta.className='news-meta';
+   meta.textContent=`المصدر: ${article.source} · تاريخ الرصد: ${formatNewsDate(article.observed_at)}${article.language?' · اللغة: '+article.language:''}`;
+   item.append(link,meta);list.append(item);
+  }
+ }catch(error){
+  status.textContent=error.message||'تعذر جلب الأخبار حالياً.';
+  const empty=document.createElement('div');empty.className='news-empty';empty.textContent='لم يتم عرض أي خبر غير متحقق منه. أعد المحاولة لاحقاً.';list.append(empty);
+ }
+}
+$('refreshNews').onclick=loadNews;
 function chart(){
  const a=current(); $('symbol').textContent=a[0];
  const host=$('tv'); host.innerHTML='';
@@ -110,7 +164,7 @@ function chart(){
  $('chartStatus').textContent='الرمز: '+symbol+' · إذا بقي المخطط فارغاً افتح التطبيق من رابط HTTPS في Chrome.';
  setTimeout(()=>{if(!frame.isConnected)return;$('chartStatus').textContent='إن لم يظهر المخطط، فقد يكون مزود الرسم غير متاح في الشبكة أو لهذا الرمز. المؤشرات الداخلية لها مصدر بيانات مستقل.'},9000);
 }
-function assets(){ $('asset').innerHTML=lists[market].map((a,i)=>`<option value="${i}">${a[0]}</option>`).join('');chart()}
+function assets(){ $('asset').innerHTML=lists[market].map((a,i)=>`<option value="${i}">${a[0]}</option>`).join('');chart();loadNews()}
 $('searchAsset').onclick=async()=>{
  const q=$('assetSearch').value.trim();
  if(!q){$('searchStatus').textContent='اكتب اسم الأصل أو رمزه أولاً.';return}
@@ -127,14 +181,14 @@ $('searchAsset').onclick=async()=>{
    if(firstIndex<0)firstIndex=idx;
   }
   $('asset').innerHTML=lists[market].map((a,i)=>`<option value="${i}">${a[0]}</option>`).join('');
-  $('asset').value=String(firstIndex);chart();
+  $('asset').value=String(firstIndex);chart();loadNews();
   $('searchStatus').textContent=`تم العثور على ${data.results.length} نتيجة من ${data.source}. أضيفت ${added} أصول جديدة إلى القائمة.`;
  }catch(e){$('searchStatus').textContent=e.message}
  finally{btn.disabled=false}
 };
 $('assetSearch').addEventListener('keydown',e=>{if(e.key==='Enter')$('searchAsset').click()});
 
-document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-m]').forEach(x=>x.classList.remove('active'));b.classList.add('active');market=b.dataset.m;assets()});$('asset').onchange=chart;$('retryChart').onclick=chart;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-t]').forEach(x=>x.classList.remove('active'));b.classList.add('active');tf=b.dataset.t;if(followTimerInterval){clearInterval(followTimerInterval);followTimerInterval=null}$('followTimer').textContent='—';$('followTimerNote').textContent='تم تغيير الإطار الزمني. اضغط قراءة المؤشرات لبدء مؤقت المتابعة.';chart()});
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-m]').forEach(x=>x.classList.remove('active'));b.classList.add('active');market=b.dataset.m;assets()});$('asset').onchange=()=>{chart();loadNews()};$('retryChart').onclick=chart;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-t]').forEach(x=>x.classList.remove('active'));b.classList.add('active');tf=b.dataset.t;if(followTimerInterval){clearInterval(followTimerInterval);followTimerInterval=null}$('followTimer').textContent='—';$('followTimerNote').textContent='تم تغيير الإطار الزمني. اضغط قراءة المؤشرات لبدء مؤقت المتابعة.';chart()});
 function ema(a,n){if(!Array.isArray(a)||a.length<n)return NaN;const k=2/(n+1);let v=a[0];for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);return v}
 function rsi(a){if(!Array.isArray(a)||a.length<15)return NaN;let gains=0,losses=0;for(let i=a.length-14;i<a.length;i++){const d=a[i]-a[i-1];if(d>0)gains+=d;else losses-=d}if(losses===0)return gains===0?50:100;return 100-(100/(1+gains/losses))}
 
